@@ -392,32 +392,35 @@ async function drawText(
     let decorationMs = 0;
     let debugGuideMs = 0;
 
-    const lines = layout.runs.map((r) => r.line);
-    const uniqueLines = Array.from(new Set(lines));
-    const lineSizes: { x: number; y: number; width: number; height: number }[] =
-        [];
-    //debug時のみwidthは計算される
+    const lineSizes: { x: number; y: number; width: number; height: number }[] = [];
 
-    for (const line of uniqueLines) {
-        const lineLayoutStart = nowMs();
-        const lineRuns = layout.runs.filter((r) => r.line === line);
-        const minX = Math.min(...lineRuns.map((r) => r.x));
-        const maxX = debug
-            ? Math.max(...lineRuns.map((r) => r.x + r.width))
-            : 0;
-        const maxAscent = Math.max(...lineRuns.map((p) => p.ascent));
-        const maxDescent = Math.max(...lineRuns.map((p) => p.descent));
-        const height = Math.max(0, maxAscent + maxDescent);
-        lineSizes[line] = {
-            x: minX,
-            y: lineRuns[0].y - maxAscent,
-            width: maxX - minX,
-            height
-        };
-        if (debug) {
-            lineLayoutMs += nowMs() - lineLayoutStart;
+    // Build line bounds in one pass instead of filtering every run for every line.
+    for (let i = 0; i < layout.runs.length; i++) {
+        const positioned = layout.runs[i];
+        const line = positioned.line;
+        const lineLayoutStart = debug ? nowMs() : 0;
+        const current = lineSizes[line];
+        const top = positioned.y - positioned.ascent;
+        const bottom = positioned.y + positioned.descent;
+        if (!current) {
+            lineSizes[line] = {
+                x: positioned.x,
+                y: top,
+                width: positioned.width,
+                height: bottom - top
+            };
+        } else {
+            const right = Math.max(current.x + current.width, positioned.x + positioned.width);
+            current.x = Math.min(current.x, positioned.x);
+            current.y = Math.min(current.y, top);
+            current.width = right - current.x;
+            current.height = Math.max(current.y + current.height, bottom) - current.y;
         }
+        if (debug) lineLayoutMs += nowMs() - lineLayoutStart;
     }
+
+    let currentFont = "";
+    const fontStrings = new Map<string, string>();
 
     for (const positioned of layout.runs) {
         const styleStart = debug ? nowMs() : 0;
@@ -425,11 +428,25 @@ async function drawText(
 
         const style = resolveStyle(run.style, {});
 
-        ctx.font = Font.getCanvasFont(
-            style,
-            fontFamilies,
-            positioned.fontSize
-        ).toString();
+        const fontKey = [
+            style.italic ? "italic" : "normal",
+            style.bold ? "bold" : "normal",
+            positioned.fontSize,
+            fontFamilies.join(",")
+        ].join("|");
+        let fontString = fontStrings.get(fontKey);
+        if (!fontString) {
+            fontString = Font.getCanvasFont(
+                style,
+                fontFamilies,
+                positioned.fontSize
+            ).toString();
+            fontStrings.set(fontKey, fontString);
+        }
+        if (fontString !== currentFont) {
+            ctx.font = fontString;
+            currentFont = fontString;
+        }
         if (debug) {
             styleAndFontMs += nowMs() - styleStart;
         }
@@ -607,52 +624,50 @@ async function drawText(
             }
         }
 
-        /*
-            debug
-        */
+    }
 
-        if (debug) {
-            const debugGuideStart = nowMs();
-            ctx.strokeStyle = "lightgreen";
-            for (const line of uniqueLines) {
-                ctx.strokeRect(
-                    lineSizes[line].x + offset.x,
-                    lineSizes[line].y + offset.y,
-                    lineSizes[line].width,
-                    lineSizes[line].height
-                );
-            }
-            ctx.strokeStyle = "green";
-            ctx.strokeRect(offset.x, offset.y, layout.width, layout.height);
-
-            ctx.strokeStyle = "red";
+    // Draw guides once per line/run, after the text pass. The old implementation
+    // redrew every line for every run (O(runs × lines)).
+    if (debug) {
+        const debugGuideStart = nowMs();
+        ctx.strokeStyle = "lightgreen";
+        for (let line = 0; line < lineSizes.length; line++) {
+            const bounds = lineSizes[line];
+            if (!bounds) continue;
             ctx.strokeRect(
-                positioned.x + offset.x,
-                positioned.y + offset.y - positioned.ascent,
-                positioned.width,
-                0
+                bounds.x + offset.x,
+                bounds.y + offset.y,
+                bounds.width,
+                bounds.height
             );
-            ctx.strokeRect(
-                positioned.x + offset.x,
-                positioned.y + offset.y - positioned.ascent,
-                0,
-                positioned.height
-            );
-            ctx.strokeStyle = "blue";
-            ctx.strokeRect(
-                positioned.x + offset.x,
-                positioned.y + offset.y,
-                positioned.width,
-                0
-            );
-            ctx.strokeRect(
-                positioned.x + offset.x,
-                positioned.y + offset.y + positioned.descent,
-                positioned.width,
-                0
-            );
-            debugGuideMs += nowMs() - debugGuideStart;
         }
+        ctx.strokeStyle = "green";
+        ctx.strokeRect(offset.x, offset.y, layout.width, layout.height);
+
+        ctx.strokeStyle = "red";
+        ctx.beginPath();
+        for (const positioned of layout.runs) {
+            const x = positioned.x + offset.x;
+            const y = positioned.y + offset.y;
+            ctx.moveTo(x, y - positioned.ascent);
+            ctx.lineTo(x + positioned.width, y - positioned.ascent);
+            ctx.moveTo(x, y - positioned.ascent);
+            ctx.lineTo(x, y - positioned.ascent + positioned.height);
+        }
+        ctx.stroke();
+
+        ctx.strokeStyle = "blue";
+        ctx.beginPath();
+        for (const positioned of layout.runs) {
+            const x = positioned.x + offset.x;
+            const y = positioned.y + offset.y;
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + positioned.width, y);
+            ctx.moveTo(x, y + positioned.descent);
+            ctx.lineTo(x + positioned.width, y + positioned.descent);
+        }
+        ctx.stroke();
+        debugGuideMs = nowMs() - debugGuideStart;
     }
 
     if (debugMetrics && debug) {
@@ -692,17 +707,25 @@ async function drawText(
     }
 }
 
-async function getEmojiImage(emoji: string) {
-    let img = new Image();
+const emojiImageCache = new Map<string, Promise<Image | null>>();
 
+async function getEmojiImage(emoji: string): Promise<Image | null> {
     const path =
         emojiMap.get(getCharUnified(emoji)) ??
         emojiMap.get(getCharUnified(emoji, false));
+    if (!path) return null;
 
-    if (path) img.src = readFileSync(path);
-
-    await img.decode();
-    return img;
+    let imagePromise = emojiImageCache.get(path);
+    if (!imagePromise) {
+        imagePromise = (async () => {
+            const image = new Image();
+            image.src = readFileSync(path);
+            await image.decode();
+            return image;
+        })();
+        emojiImageCache.set(path, imagePromise);
+    }
+    return imagePromise;
 }
 
 export function getCharUnified(emoji: string, nonQualified = true, join = "-") {
