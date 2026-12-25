@@ -1,3 +1,4 @@
+import QuickLRU from "quick-lru";
 import { readFileSync } from "fs";
 import {
     Canvas,
@@ -707,7 +708,9 @@ async function drawText(
     }
 }
 
-const emojiImageCache = new Map<string, Promise<Image | null>>();
+const emojiImageCache = new QuickLRU<string, Promise<Image | null>>({
+    maxSize: 128
+});
 
 async function getEmojiImage(emoji: string): Promise<Image | null> {
     const path =
@@ -722,7 +725,10 @@ async function getEmojiImage(emoji: string): Promise<Image | null> {
             image.src = readFileSync(path);
             await image.decode();
             return image;
-        })();
+        })().catch(() => {
+            emojiImageCache.delete(path);
+            return null;
+        });
         emojiImageCache.set(path, imagePromise);
     }
     return imagePromise;
