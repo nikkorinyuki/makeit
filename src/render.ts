@@ -393,8 +393,6 @@ async function drawText(
     let debugGuideMs = 0;
 
     const lineSizes: { x: number; y: number; width: number; height: number }[] = [];
-    const lineStarts: number[] = [];
-    const lineEnds: number[] = [];
 
     // Build line bounds in one pass instead of filtering every run for every line.
     for (let i = 0; i < layout.runs.length; i++) {
@@ -411,15 +409,12 @@ async function drawText(
                 width: positioned.width,
                 height: bottom - top
             };
-            lineStarts[line] = i;
-            lineEnds[line] = i;
         } else {
             const right = Math.max(current.x + current.width, positioned.x + positioned.width);
             current.x = Math.min(current.x, positioned.x);
             current.y = Math.min(current.y, top);
             current.width = right - current.x;
             current.height = Math.max(current.y + current.height, bottom) - current.y;
-            lineEnds[line] = i;
         }
         if (debug) lineLayoutMs += nowMs() - lineLayoutStart;
     }
