@@ -170,7 +170,7 @@ function layoutRuns(
             ) {
                 newline();
             }
-            if (part === "\\n") {
+            if (part === "\n") {
                 newline();
             }
 
