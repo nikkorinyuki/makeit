@@ -245,7 +245,7 @@ function measureTextCached(
     let fontname = fontSelectionCache.get(selectionKey);
 
     if (!fontname) {
-        fontname = getBestFont(text, fontData.family as (keyof typeof fonts)[]).fontname).fontname;
+        fontname = getBestFont(text, fontData.family as (keyof typeof fonts)[]).fontname;
         fontSelectionCache.set(selectionKey, fontname);
     }
 
