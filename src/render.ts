@@ -332,15 +332,35 @@ export async function render(
     return await canvas.toBuffer(format);
 }
 
+const backgroundImageCache = new QuickLRU<string, Promise<Image>>({
+    maxSize: 16
+});
+
+async function getBackgroundImage(iconURL?: string): Promise<Image> {
+    const source = iconURL || "./assets/dummy_icon.png";
+    let imagePromise = backgroundImageCache.get(source);
+    if (!imagePromise) {
+        imagePromise = (async () => {
+            const image = new Image();
+            image.src = source;
+            await image.decode();
+            return image;
+        })().catch((error) => {
+            backgroundImageCache.delete(source);
+            throw error;
+        });
+        backgroundImageCache.set(source, imagePromise);
+    }
+    return imagePromise;
+}
+
 async function drawBackground(
     ctx: CanvasRenderingContext2D,
     direction: `left` | `right` = `left`,
     color: string = "white",
     iconURL?: string
 ) {
-    const image = new Image();
-    image.src = iconURL || "./assets/dummy_icon.png";
-    await image.decode();
+    const image = await getBackgroundImage(iconURL);
 
     const x = direction == "right" ? WIDTH + CIRCLE_RADIUS : -CIRCLE_RADIUS;
     const y = HEIGHT * (3 / 4);
