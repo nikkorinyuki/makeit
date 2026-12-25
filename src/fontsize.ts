@@ -108,38 +108,39 @@ function layoutRuns(
     let x = contentBox.x;
     let y = contentBox.y;
     let line = 1;
+    let currentLineStart = 0;
+    let maxAscent = 0;
+    let maxDescent = 0;
 
+    // Finalize only the current line. The previous implementation filtered
+    // the entire positioned array on every newline (quadratic for long text).
     function newline() {
+        const lineHeight = Math.max(0, maxAscent + maxDescent);
+        for (let i = currentLineStart; i < positioned.length; i++) {
+            positioned[i].y += maxAscent;
+        }
+
+        y += lineHeight + MARGIN;
         x = contentBox.x;
-        const lineRuns = positioned.filter((p) => p.line === line);
-        const maxAscent = Math.max(...lineRuns.map((p) => p.ascent));
-        const maxDescent = Math.max(...lineRuns.map((p) => p.descent));
-        const height = Math.max(0, maxAscent + maxDescent);
-        lineRuns.forEach((p) => {
-            p.y += maxAscent;
-        });
-        y += height; //現在の行の高さ
-        y += MARGIN; //MARGIN
         line++;
+        currentLineStart = positioned.length;
+        maxAscent = 0;
+        maxDescent = 0;
     }
 
     for (const run of runs) {
         const style = resolveStyle(run.style, defaultTextStyle);
-
         const fontSize = getEffectiveFontSize(style, baseFontSize);
-
         const maxFont = Font.getCanvasFont(style, fontFamilies, MAX_FONT);
 
         if (run.type === "emoji") {
             const size = fontSize;
-
-            if (x + size > contentBox.x + contentBox.width) {
+            if (x + size > contentBox.x + contentBox.width && x !== contentBox.x) {
                 newline();
             }
 
             positioned.push({
                 run,
-
                 x,
                 y,
                 ascent: size * 0.9,
@@ -147,24 +148,21 @@ function layoutRuns(
                 line,
                 width: size,
                 height: size,
-
                 fontSize
             });
-
+            maxAscent = Math.max(maxAscent, size * 0.9);
+            maxDescent = Math.max(maxDescent, size * 0.1);
             x += size;
-
             continue;
         }
 
-        const parts = splitText(run.text);
-
-        for (const part of parts) {
+        for (const part of splitText(run.text)) {
             const measure = measureTextCached(ctx, part, maxFont);
-            const width = measure.width * (fontSize / MAX_FONT);
-            const height =
-                (measure.actualBoundingBoxAscent +
-                    measure.actualBoundingBoxDescent) *
-                (fontSize / MAX_FONT);
+            const scale = fontSize / MAX_FONT;
+            const width = measure.width * scale;
+            const ascent = measure.actualBoundingBoxAscent * scale;
+            const descent = measure.actualBoundingBoxDescent * scale;
+            const height = ascent + descent;
 
             if (
                 x + width > contentBox.x + contentBox.width &&
@@ -177,51 +175,42 @@ function layoutRuns(
             }
 
             positioned.push({
-                run: {
-                    ...run,
-                    text: part
-                },
-
+                run: { ...run, text: part },
                 x,
                 y,
-                ascent: measure.actualBoundingBoxAscent * (fontSize / MAX_FONT),
-                descent:
-                    measure.actualBoundingBoxDescent * (fontSize / MAX_FONT),
+                ascent,
+                descent,
                 line,
                 width,
                 height,
-
                 fontSize
             });
 
+            maxAscent = Math.max(maxAscent, ascent);
+            maxDescent = Math.max(maxDescent, descent);
             x += width;
         }
     }
 
     newline();
-    const totalHeight = y - contentBox.y - MARGIN; //最後のMARGINを引く
+    const totalHeight = y - contentBox.y - MARGIN;
 
-    const lineWidths = new Map<number, number>();
+    const lineWidths: number[] = [];
     for (const p of positioned) {
-        lineWidths.set(p.line, (lineWidths.get(p.line) ?? 0) + p.width);
-    }
-    const width = Math.max(0, ...lineWidths.values());
-
-    // 左右中央揃えにする
-    for (let l = 1; l <= line; l++) {
-        const lineWidth = lineWidths.get(l)!;
-        for (const p of positioned) {
-            if (p.line === l) {
-                p.x += (width - lineWidth) / 2;
-            }
-        }
+        lineWidths[p.line] = (lineWidths[p.line] ?? 0) + p.width;
     }
 
-    return {
-        runs: positioned,
-        width,
-        height: totalHeight
-    };
+    let width = 0;
+    for (const lineWidth of lineWidths) {
+        if (lineWidth !== undefined) width = Math.max(width, lineWidth);
+    }
+
+    // Center all runs in one pass instead of scanning every run once per line.
+    for (const p of positioned) {
+        p.x += (width - (lineWidths[p.line] ?? 0)) / 2;
+    }
+
+    return { runs: positioned, width, height: totalHeight };
 }
 
 function splitText(text: string) {
@@ -242,6 +231,9 @@ function getEffectiveFontSize(
 const measureCache = new QuickLRU<string, TextMetrics>({
     maxSize: 1000
 });
+const fontSelectionCache = new QuickLRU<string, string>({
+    maxSize: 2048
+});
 
 function measureTextCached(
     ctx: CanvasRenderingContext2D,
@@ -249,20 +241,20 @@ function measureTextCached(
     font: Font
 ) {
     const fontData = font.toJSON();
-    const { fontname } = getBestFont(text, fontData.family);
-    const key = `${fontData.weight}_${fontname}_${text}`;
+    const selectionKey = `${fontData.family.join(",")}_${text}`;
+    let fontname = fontSelectionCache.get(selectionKey);
 
-    const cached = measureCache.get(key);
-
-    if (cached != null) {
-        return cached;
+    if (!fontname) {
+        fontname = getBestFont(text, fontData.family).fontname;
+        fontSelectionCache.set(selectionKey, fontname);
     }
 
+    const key = `${fontData.weight}_${fontData.style}_${fontname}_${text}`;
+    const cached = measureCache.get(key);
+    if (cached != null) return cached;
+
     ctx.font = font.toString();
-
     const measure = ctx.measureText(text);
-
     measureCache.set(key, measure);
-
     return measure;
 }
