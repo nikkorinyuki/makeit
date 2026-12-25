@@ -242,12 +242,10 @@ function measureTextCached(
 ) {
     const fontData = font.toJSON();
     const selectionKey = `${fontData.family.join(",")}_${text}`;
-    let fontname: string | undefined = fontSelectionCache.get(selectionKey);
+    let fontname = fontSelectionCache.get(selectionKey);
 
-    if (fontname === undefined) {
-        fontname = String(
-            getBestFont(text, fontData.family as (keyof typeof fonts)[]).fontname
-        );
+    if (!fontname) {
+        fontname = getBestFont(text, fontData.family as (keyof typeof fonts)[]).fontname;
         fontSelectionCache.set(selectionKey, fontname);
     }
 
