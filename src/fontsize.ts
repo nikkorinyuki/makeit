@@ -1,7 +1,7 @@
 import QuickLRU from "quick-lru";
 import { CanvasRenderingContext2D } from "skia-canvas";
 import { MAX_FONT, MIN_FONT } from "./conts";
-import { Font, getBestFont } from "./fonts";
+import { Font, fonts, getBestFont } from "./fonts";
 import { resolveStyle } from "./style";
 import { Run, TextStyle } from "./type";
 
@@ -245,7 +245,7 @@ function measureTextCached(
     let fontname = fontSelectionCache.get(selectionKey);
 
     if (!fontname) {
-        fontname = getBestFont(text, fontData.family).fontname;
+        fontname = getBestFont(text, fontData.family as (keyof typeof fonts)[]).fontname).fontname;
         fontSelectionCache.set(selectionKey, fontname);
     }
 
